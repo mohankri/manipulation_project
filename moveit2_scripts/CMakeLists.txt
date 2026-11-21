@@ -9,6 +9,9 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(moveit_msgs REQUIRED)
+find_package(moveit_core REQUIRED)
+find_package(moveit_ros_planning REQUIRED)
+find_package(moveit_ros_planning_interface REQUIRED)
 
 # uncomment the following section in order to fill in
 # further dependencies manually.
@@ -16,17 +19,32 @@ find_package(moveit_msgs REQUIRED)
 
 add_executable(pick_and_place
     src/pick_and_place.cpp)
+add_executable(pick_and_place_real
+    src/pick_and_place_real.cpp)
 
 target_include_directories(pick_and_place
+    PUBLIC include)
+
+target_include_directories(pick_and_place_real
     PUBLIC include)
 
 ament_target_dependencies(pick_and_place
     ament_cmake
 	moveit_msgs
+	moveit_core
+	moveit_ros_planning_interface
+    rclcpp)
+
+ament_target_dependencies(pick_and_place_real
+    ament_cmake
+	moveit_msgs
+	moveit_core
+	moveit_ros_planning_interface
     rclcpp)
 
 install(TARGETS 
     pick_and_place
+	pick_and_place_real
     DESTINATION lib/${PROJECT_NAME}
 )
 

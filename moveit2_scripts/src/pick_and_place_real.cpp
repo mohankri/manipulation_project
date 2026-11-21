@@ -1,0 +1,470 @@
+#include <moveit/move_group_interface/move_group_interface.h>
+#include <moveit/planning_scene_interface/planning_scene_interface.h>
+
+#include "rclcpp/executors/single_threaded_executor.hpp"
+#include "rclcpp/node_options.hpp"
+#include <moveit_msgs/msg/display_robot_state.hpp>
+#include <moveit_msgs/msg/display_trajectory.hpp>
+#include <rclcpp/rclcpp.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("PickAndPlace");
+static const std::string PLANNING_GROUP_ROBOT = "ur_manipulator";
+static const std::string PLANNING_GROUP_GRIPPER = "gripper";
+
+class PickAndPlaceTrajectory {
+public:
+  PickAndPlaceTrajectory(rclcpp::Node::SharedPtr base_node_)
+      : base_node_(base_node_) {
+    RCLCPP_INFO(LOGGER, "Constructer Called");
+
+    rclcpp::NodeOptions options;
+    options.automatically_declare_parameters_from_overrides(true);
+
+    move_group_node_ = rclcpp::Node::make_shared("move_group_node", options);
+
+    executor_.add_node(move_group_node_);
+
+    std::thread([this]() { this->executor_.spin(); }).detach();
+
+    move_group_robot_ = std::make_shared<MoveGroupInterface>(
+        move_group_node_, PLANNING_GROUP_ROBOT);
+    move_group_gripper_ = std::make_shared<MoveGroupInterface>(
+        move_group_node_, PLANNING_GROUP_GRIPPER);
+
+    // get initial state of robot & gripper
+    joint_model_group_robot_ =
+        move_group_robot_->getCurrentState()->getJointModelGroup(
+            PLANNING_GROUP_ROBOT);
+
+    joint_model_group_gripper_ =
+        move_group_gripper_->getCurrentState()->getJointModelGroup(
+            PLANNING_GROUP_GRIPPER);
+
+    // get current state of robot and gripper
+    current_state_robot_ = move_group_robot_->getCurrentState(10);
+    current_state_robot_->copyJointGroupPositions(joint_model_group_robot_,
+                                                  joint_group_positions_robot_);
+
+    current_state_gripper_ = move_group_gripper_->getCurrentState(10);
+    current_state_gripper_->copyJointGroupPositions(
+        joint_model_group_gripper_, joint_group_positions_gripper_);
+
+    // set start state of gripper to current state
+    move_group_gripper_->setStartStateToCurrentState();
+
+    RCLCPP_INFO(LOGGER, "Planning Frame: %s",
+                move_group_robot_->getPlanningFrame().c_str());
+    RCLCPP_INFO(LOGGER, "End Effector Link: %s",
+                move_group_robot_->getEndEffectorLink().c_str());
+
+    std::vector<std::string> group_names =
+        move_group_robot_->getJointModelGroupNames();
+
+    for (long unsigned int i = 0; i < group_names.size(); i++) {
+      RCLCPP_INFO(LOGGER, "Group %ld %s", i, group_names[i].c_str());
+    }
+
+    // get current state of robot
+    current_state_robot_ = move_group_robot_->getCurrentState(10);
+    current_state_robot_->copyJointGroupPositions(joint_model_group_robot_,
+                                                  joint_group_positions_robot_);
+
+    move_group_robot_->setStartStateToCurrentState();
+    move_group_gripper_->setStartStateToCurrentState();
+    // indicate initialization
+    RCLCPP_INFO(LOGGER, "Class Initialized: Pick And Place Trajectory");
+  }
+
+  // Full pick-and-place sequence.
+  //   (gx, gy, gz) = grasp point of the end-effector link (tool0) in the
+  //   planning frame. The arm first hovers z_offset_ above it, then descends
+  //   straight down. Returns false as soon as any step fails.
+  bool execute_trajectory_plan(double gx = 0.343, double gy = 0.132,
+                               double gz = 0.204) {
+    RCLCPP_INFO(LOGGER, "Planning Joint Space Trajectory...");
+
+    // start / home configuration
+    if (!go_to_home()) {
+      return false;
+    }
+
+    // hover z_offset_ above the object
+    if (!go_to_pregrasp(gx, gy, gz)) {
+      return false;
+    }
+
+    if (!open_gripper()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Approaching...");
+    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
+      return false;
+    }
+
+    if (!close_gripper()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Retreating...");
+    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+      return false;
+    }
+
+    if (!go_to_place()) {
+      return false;
+    }
+
+    if (!open_gripper()) {
+      return false;
+    }
+
+    // wait for few seconds
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+
+    if (!go_to_home()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Joint Space Trajectory Planning Complete");
+    return true;
+  }
+
+private:
+  // -------------------------------------------------------------------------
+  // High-level steps. Each one returns false if planning or execution failed.
+  // -------------------------------------------------------------------------
+  bool go_to_home() {
+    RCLCPP_INFO(LOGGER, "Going to Home Position...");
+    if (!setup_joint_value_target(+0.0000, -1.5708, +1.5708, -1.5708, -1.5708,
+                                  +0.0000)) {
+      return false;
+    }
+    plan_trajectory_kinematics();
+    return execute_trajectory_kinematics();
+  }
+
+  // Hover z_offset_ above the grasp point with the tool pointing down.
+  // Note: gz is the height of tool0 (the flange), not of the fingertips. If you
+  // know the object's height, add the flange-to-fingertip distance to it.
+  bool go_to_pregrasp(double gx, double gy, double gz) {
+    RCLCPP_INFO(LOGGER, "Going to Pregrasp Position (%.3f m above grasp point)",
+                z_offset_);
+    if (!setup_goal_pose_target(gx, gy, gz + z_offset_, -1.0, 0.0, 0.0, 0.0)) {
+      RCLCPP_ERROR(LOGGER, "Could not set the pregrasp pose target");
+      return false;
+    }
+    plan_trajectory_kinematics();
+    return execute_trajectory_kinematics();
+  }
+
+  // Rotate the base to +90 deg, keep all other joints where they are.
+  bool go_to_place() {
+    RCLCPP_INFO(LOGGER, "Going to Place Position...");
+    current_state_robot_ = move_group_robot_->getCurrentState(10);
+    if (!current_state_robot_) {
+      RCLCPP_ERROR(LOGGER, "Could not read the current robot state");
+      return false;
+    }
+    current_state_robot_->copyJointGroupPositions(joint_model_group_robot_,
+                                                  joint_group_positions_robot_);
+    if (!setup_joint_value_target(
+            +1.5708, joint_group_positions_robot_[1],
+            joint_group_positions_robot_[2], joint_group_positions_robot_[3],
+            joint_group_positions_robot_[4], joint_group_positions_robot_[5])) {
+      return false;
+    }
+    plan_trajectory_kinematics();
+    return execute_trajectory_kinematics();
+  }
+
+  // Straight-line move relative to the current end-effector pose.
+  bool move_cartesian(double dx, double dy, double dz) {
+    RCLCPP_INFO(LOGGER, "Cartesian move: dx=%.3f dy=%.3f dz=%.3f", dx, dy, dz);
+    setup_waypoints_target(dx, dy, dz);
+    plan_trajectory_cartesian();
+    return execute_trajectory_cartesian();
+  }
+
+  const bool gripper_enabled_ = false; // set true once the gripper link works
+
+  bool open_gripper() {
+    RCLCPP_INFO(LOGGER, "Opening Gripper...");
+    if (!gripper_enabled_) {
+      RCLCPP_WARN(LOGGER, "Gripper disabled: skipping open");
+      return true;
+    }
+
+    if (!setup_named_pose_gripper("gripper_open")) {
+      // setNamedTarget() has already logged that 'open' does not exist
+      log_gripper_named_targets();
+      RCLCPP_WARN(LOGGER, "Falling back to gripper joint value %.3f",
+                  gripper_open_value_);
+      if (!setup_joint_value_gripper(gripper_open_value_)) {
+        return false;
+      }
+    }
+    plan_trajectory_gripper();
+    if (!execute_trajectory_gripper()) {
+      return false;
+    }
+    RCLCPP_INFO(LOGGER, "Gripper Opened");
+    return true;
+  }
+
+  bool close_gripper() {
+    RCLCPP_INFO(LOGGER, "Closing Gripper...");
+    if (!gripper_enabled_) {
+      RCLCPP_WARN(LOGGER, "Closing Gripper disabled: skipping close");
+      return true;
+    }
+
+    if (!setup_joint_value_gripper(gripper_close_value_)) {
+      return false;
+    }
+    plan_trajectory_gripper();
+    // If your gripper controller reports an error when the fingers stall on
+    // the object, relax the check inside execute_trajectory_gripper().
+    if (!execute_trajectory_gripper()) {
+      return false;
+    }
+    RCLCPP_INFO(LOGGER, "Gripper Closed");
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Robot arm helpers
+  // -------------------------------------------------------------------------
+  bool setup_goal_pose_target(double pos_x, double pos_y, double pos_z,
+                              double quat_x, double quat_y, double quat_z,
+                              double quat_w) {
+    // set the pose values for end effector of robot arm
+    target_pose_robot_.position.x = pos_x;
+    target_pose_robot_.position.y = pos_y;
+    target_pose_robot_.position.z = pos_z;
+    target_pose_robot_.orientation.x = quat_x;
+    target_pose_robot_.orientation.y = quat_y;
+    target_pose_robot_.orientation.z = quat_z;
+    target_pose_robot_.orientation.w = quat_w;
+    return move_group_robot_->setPoseTarget(target_pose_robot_);
+  }
+
+  bool setup_joint_value_target(double angle0, double angle1, double angle2,
+                                double angle3, double angle4, double angle5) {
+    // set the joint values for each joint of robot arm
+    joint_group_positions_robot_[0] = angle0; // Shoulder Pan
+    joint_group_positions_robot_[1] = angle1; // Shoulder Lift
+    joint_group_positions_robot_[2] = angle2; // Elbow
+    joint_group_positions_robot_[3] = angle3; // Wrist 1
+    joint_group_positions_robot_[4] = angle4; // Wrist 2
+    joint_group_positions_robot_[5] = angle5; // Wrist 3
+    // returns false if the target violates joint limits
+    if (!move_group_robot_->setJointValueTarget(joint_group_positions_robot_)) {
+      RCLCPP_ERROR(LOGGER, "Joint value target rejected (joint limits?)");
+      return false;
+    }
+    return true;
+  }
+
+  void plan_trajectory_kinematics() {
+    // plan the trajectory to target using kinematics
+    auto rc = move_group_robot_->plan(kinematics_trajectory_plan_);
+    plan_success_robot_ = (rc == moveit::core::MoveItErrorCode::SUCCESS);
+    if (!plan_success_robot_) {
+      RCLCPP_ERROR(LOGGER, "Robot Kinematics Planning Failed (error code %d)",
+                   rc.val);
+    }
+  }
+
+  bool execute_trajectory_kinematics() {
+    // execute the planned trajectory to target using kinematics
+    if (!plan_success_robot_) {
+      RCLCPP_ERROR(LOGGER, "Robot Kinematics Planning Failed, not executing");
+      return false;
+    }
+    auto rc = move_group_robot_->execute(kinematics_trajectory_plan_);
+    if (rc != moveit::core::MoveItErrorCode::SUCCESS) {
+      RCLCPP_ERROR(LOGGER, "Robot Kinematics Execution Failed (error code %d)",
+                   rc.val);
+      return false;
+    }
+    RCLCPP_INFO(LOGGER, "Robot Kinematics Trajectory Success !");
+    return true;
+  }
+
+  void setup_waypoints_target(double x_delta, double y_delta, double z_delta) {
+    cartesian_waypoints_.clear();
+    // initially set target pose to current pose of the robot
+    target_pose_robot_ = move_group_robot_->getCurrentPose().pose;
+    // add the current pose to the target waypoints vector
+    cartesian_waypoints_.push_back(target_pose_robot_);
+    // calculate the desired pose from delta value for the axis
+    target_pose_robot_.position.x += x_delta;
+    target_pose_robot_.position.y += y_delta;
+    target_pose_robot_.position.z += z_delta;
+    // add the desired pose to the target waypoints vector
+    cartesian_waypoints_.push_back(target_pose_robot_);
+  }
+
+  void plan_trajectory_cartesian() {
+    // plan the trajectory to target using cartesian path
+    plan_fraction_robot_ = move_group_robot_->computeCartesianPath(
+        cartesian_waypoints_, end_effector_step_, jump_threshold_,
+        cartesian_trajectory_plan_);
+    // 0.0 to 1.0 = fraction of the path achieved, -1.0 = failure
+    RCLCPP_INFO(LOGGER, "Cartesian path fraction achieved: %.2f",
+                plan_fraction_robot_);
+  }
+
+  bool execute_trajectory_cartesian() {
+    // execute the planned trajectory to target using cartesian path
+    if (plan_fraction_robot_ < min_cartesian_fraction_) {
+      RCLCPP_ERROR(LOGGER,
+                   "Cartesian path fraction %.2f is below %.2f, not executing",
+                   plan_fraction_robot_, min_cartesian_fraction_);
+      return false;
+    }
+    auto rc = move_group_robot_->execute(cartesian_trajectory_plan_);
+    if (rc != moveit::core::MoveItErrorCode::SUCCESS) {
+      RCLCPP_ERROR(LOGGER, "Robot Cartesian Execution Failed (error code %d)",
+                   rc.val);
+      return false;
+    }
+    RCLCPP_INFO(LOGGER, "Robot Cartesian Trajectory Success !");
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Gripper helpers
+  // -------------------------------------------------------------------------
+  bool setup_named_pose_gripper(const std::string &pose_name) {
+    // set the joint values for each joint of gripper
+    // based on predefined pose names; false if the name is not in the SRDF
+    return move_group_gripper_->setNamedTarget(pose_name);
+  }
+
+  void log_gripper_named_targets() {
+    const auto &names = move_group_gripper_->getNamedTargets();
+    if (names.empty()) {
+      RCLCPP_WARN(LOGGER, "Gripper group has no named targets");
+    }
+    for (const auto &name : names) {
+      RCLCPP_INFO(LOGGER, "Gripper named target available: %s", name.c_str());
+    }
+  }
+
+  bool setup_joint_value_gripper(double value) {
+    // set the joint value of the gripper joint driven in the original code
+    // (index 2); check move_group_gripper_->getActiveJoints() if the gripper
+    // does not respond
+    constexpr std::size_t kGripperJoint = 2;
+    if (joint_group_positions_gripper_.size() <= kGripperJoint) {
+      RCLCPP_ERROR(LOGGER, "Gripper group has only %zu joints",
+                   joint_group_positions_gripper_.size());
+      return false;
+    }
+    joint_group_positions_gripper_[kGripperJoint] = value;
+    if (!move_group_gripper_->setJointValueTarget(
+            joint_group_positions_gripper_)) {
+      RCLCPP_ERROR(LOGGER, "Gripper joint value target rejected");
+      return false;
+    }
+    return true;
+  }
+
+  void plan_trajectory_gripper() {
+    // plan the gripper action
+    auto rc = move_group_gripper_->plan(gripper_trajectory_plan_);
+    plan_success_gripper_ = (rc == moveit::core::MoveItErrorCode::SUCCESS);
+    if (!plan_success_gripper_) {
+      RCLCPP_ERROR(LOGGER, "Gripper Planning Failed (error code %d)", rc.val);
+    }
+  }
+
+  bool execute_trajectory_gripper() {
+    // execute the planned gripper action
+    if (!plan_success_gripper_) {
+      RCLCPP_ERROR(LOGGER, "Gripper Planning Failed, not executing");
+      return false;
+    }
+    auto rc = move_group_gripper_->execute(gripper_trajectory_plan_);
+    if (rc != moveit::core::MoveItErrorCode::SUCCESS) {
+      RCLCPP_ERROR(LOGGER, "Gripper Execution Failed (error code %d)", rc.val);
+      return false;
+    }
+    RCLCPP_INFO(LOGGER, "Gripper Action Command Success !");
+    return true;
+  }
+
+  using MoveGroupInterface = moveit::planning_interface::MoveGroupInterface;
+  using JointModelGroup = moveit::core::JointModelGroup;
+  using RobotStatePtr = moveit::core::RobotStatePtr;
+  using Plan = MoveGroupInterface::Plan;
+  using Pose = geometry_msgs::msg::Pose;
+  using RobotTrajectory = moveit_msgs::msg::RobotTrajectory;
+
+  // ---- tunables -----------------------------------------------------------
+  // Hover height above the grasp point, also the length of the approach and
+  // retreat moves (5-10 cm).
+  const double z_offset_ = 0.06;
+  // Only used if the 'open' named target does not exist for the gripper group.
+  const double gripper_open_value_ = 0.0;
+  const double gripper_close_value_ = 0.5;
+  // A Cartesian path is executed only if at least this fraction was planned.
+  const double min_cartesian_fraction_ = 0.95;
+
+  rclcpp::Node::SharedPtr base_node_;
+  rclcpp::Node::SharedPtr move_group_node_;
+  rclcpp::executors::SingleThreadedExecutor executor_;
+  Pose target_pose_robot_;
+
+  std::shared_ptr<MoveGroupInterface> move_group_robot_;
+  const JointModelGroup *joint_model_group_robot_;
+  RobotStatePtr current_state_robot_;
+  // declare trajectory planning variables for robot
+  std::vector<double> joint_group_positions_robot_;
+  std::vector<double> joint_group_positions_gripper_;
+
+  Plan kinematics_trajectory_plan_;
+  bool plan_success_robot_ = false;
+
+  // declare move_group_interface variables for gripper
+  std::shared_ptr<MoveGroupInterface> move_group_gripper_;
+
+  // declare joint_model_group for gripper
+  const JointModelGroup *joint_model_group_gripper_;
+
+  RobotStatePtr current_state_gripper_;
+
+  Plan gripper_trajectory_plan_;
+  bool plan_success_gripper_ = false;
+
+  // declare cartesian trajectory planning variables for robot
+  std::vector<Pose> cartesian_waypoints_;
+  RobotTrajectory cartesian_trajectory_plan_;
+  const double jump_threshold_ = 0.0;
+  const double end_effector_step_ = 0.005;
+  double plan_fraction_robot_ = 0.0;
+};
+
+int main(int argc, char **argv) {
+  rclcpp::init(argc, argv);
+
+  std::shared_ptr<rclcpp::Node> base_node =
+      std::make_shared<rclcpp::Node>("PicknPlace");
+
+  PickAndPlaceTrajectory PickAndPlace(base_node);
+  const bool success = PickAndPlace.execute_trajectory_plan();
+
+  rclcpp::shutdown();
+
+  return success ? 0 : 1;
+}
