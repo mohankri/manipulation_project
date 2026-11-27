@@ -12,6 +12,7 @@ find_package(moveit_msgs REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(moveit_ros_planning REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
+find_package(custom_msgs REQUIRED)
 
 # uncomment the following section in order to fill in
 # further dependencies manually.
@@ -19,13 +20,24 @@ find_package(moveit_ros_planning_interface REQUIRED)
 
 add_executable(pick_and_place
     src/pick_and_place.cpp)
+
 add_executable(pick_and_place_real
     src/pick_and_place_real.cpp)
 
+add_executable(pick_and_place_perception
+    src/pick_and_place_perception.cpp)
+
+add_executable(pick_and_place_perception_real
+    src/pick_and_place_perception_real.cpp)
+
 target_include_directories(pick_and_place
     PUBLIC include)
-
 target_include_directories(pick_and_place_real
+    PUBLIC include)
+
+target_include_directories(pick_and_place_perception
+    PUBLIC include)
+target_include_directories(pick_and_place_perception_real
     PUBLIC include)
 
 ament_target_dependencies(pick_and_place
@@ -42,9 +54,27 @@ ament_target_dependencies(pick_and_place_real
 	moveit_ros_planning_interface
     rclcpp)
 
+ament_target_dependencies(pick_and_place_perception
+    ament_cmake
+	moveit_msgs
+	moveit_core
+	moveit_ros_planning_interface
+    rclcpp
+	custom_msgs)
+
+ament_target_dependencies(pick_and_place_perception_real
+    ament_cmake
+	moveit_msgs
+	moveit_core
+	moveit_ros_planning_interface
+    rclcpp
+	custom_msgs)
+
 install(TARGETS 
     pick_and_place
 	pick_and_place_real
+	pick_and_place_perception
+	pick_and_place_perception_real
     DESTINATION lib/${PROJECT_NAME}
 )
 
