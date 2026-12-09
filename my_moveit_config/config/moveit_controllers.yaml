@@ -18,7 +18,6 @@ moveit_simple_controller_manager:
       - wrist_1_joint
       - wrist_2_joint
       - wrist_3_joint
-
   gripper_controller:
     type: GripperCommand
     action_ns: gripper_cmd
