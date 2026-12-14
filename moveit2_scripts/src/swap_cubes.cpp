@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-static const rclcpp::Logger LOGGER = rclcpp::get_logger("PickAndPlace");
+static const rclcpp::Logger LOGGER = rclcpp::get_logger("swap_cubes");
 static const std::string PLANNING_GROUP_ROBOT = "ur_manipulator";
 static const std::string PLANNING_GROUP_GRIPPER = "gripper";
 
@@ -87,70 +87,202 @@ public:
   //   (gx, gy, gz) = grasp point of the end-effector link (tool0) in the
   //   planning frame. The arm first hovers z_offset_ above it, then descends
   //   straight down. Returns false as soon as any step fails.
-  bool execute_trajectory_plan(double gx = 0.3301, double gy = 0.0018,
-                               double gz = 0.180) {
+  bool execute_trajectory_plan_green_to_purple(double gx = 0.3301,
+                                               double gy = 0.0018,
+                                               double gz = 0.180) {
 
-    RCLCPP_INFO(LOGGER, "Planning Joint Space Trajectory...");
+    RCLCPP_INFO(LOGGER, "Place Green to Purple Tray");
+    reset_joint();
 
-    // start / home configuration
-    if (!go_to_home()) {
-        return false;
-    }
-
-    gx = 0.3301;
-    gy = 0.0018;
-    gz = 0.055 + 0.150;
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
     if (!go_to_pregrasp(gx, gy, gz)) {
-        return false;
+      return false;
     }
-
-    if (!open_gripper()) {
-        return false;
-    }
-
-    // descend 7.5 cm straight down (tool0 lands at z = 0.207 m -> fingertips at z = 0.055 m)
-    RCLCPP_INFO(LOGGER, "Approaching...");
-    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
-        return false;
-    }
-
-
-  if (!close_gripper()) {
-    return false;
-  }
-
-  // retreat 7.5 cm straight up (tool0 returns to z = 0.282 m)
-  RCLCPP_INFO(LOGGER, "Retreating...");
-  if (!move_cartesian(0.0, 0.0, +z_offset_)) {
-    return false;
-  }
 
     if (!open_gripper()) {
       return false;
     }
+
+    // descend 7.5 cm straight down (tool0 lands at z = 0.207 m -> fingertips at
+    // z = 0.055 m)
+    RCLCPP_INFO(LOGGER, "Approaching...");
+    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
+      return false;
+    }
+
+    if (!close_gripper()) {
+      return false;
+    }
+
+    // retreat 7.5 cm straight up (tool0 returns to z = 0.282 m)
+    RCLCPP_INFO(LOGGER, "Retreating...");
+    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+      return false;
+    }
+
+    if (!go_to_home()) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    //reset_joint();
+
+    RCLCPP_INFO(LOGGER, "Move to another Tray ...");
+    gy = 0.275; // works
+    gx = 0.275;
+    //  gy = 0.276;
+
+    // gz = 0.055 + 0.150;
+    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+    if (!go_to_pregrasp(gx, gy, gz)) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Approaching...");
+
+    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
+      return false;
+    }
+
+    if (!open_gripper()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Retreating...");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+      return false;
+    }
     // wait for few seconds
-    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    // std::this_thread::sleep_for(std::chrono::milliseconds(1000));
 #if 0
+    RCLCPP_INFO(LOGGER, "Go back Home ...");
+
     if (!go_to_home()) {
       return false;
     }
 #endif
-    RCLCPP_INFO(LOGGER, "Joint Space Trajectory Planning Complete");
-    return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
+    RCLCPP_INFO(LOGGER, "Place Green to Purple Tray Completed");
+    return true;
+  }
+
+  bool execute_trajectory_plan_purple_to_green(double gx = 0.3301,
+                                               double gy = 0.0018,
+                                               double gz = 0.180) {
+
+    RCLCPP_INFO(LOGGER, "Place Purple to Green Tray");
+#if 1
+    // start / home configuration
+    if (!go_to_home()) {
+      return false;
+    }
+#endif
+
+    // reset_joint();
+    RCLCPP_INFO(LOGGER, "Reset Joint for Purple **** ");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+    if (!go_to_pregrasp(gx, gy, gz)) {
+      return false;
+    }
+
+    if (!open_gripper()) {
+      return false;
+    }
+
+    // descend 7.5 cm straight down (tool0 lands at z = 0.207 m -> fingertips at
+    // z = 0.055 m)
+    RCLCPP_INFO(LOGGER, "Approaching...");
+    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
+      return false;
+    }
+
+    if (!close_gripper()) {
+      return false;
+    }
+
+    // retreat 7.5 cm straight up (tool0 returns to z = 0.282 m)
+    RCLCPP_INFO(LOGGER, "Retreating...");
+    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Move to another Tray ...");
+    gy = 0.0018;
+    // gz = 0.055 + 0.150;
+    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+    if (!go_to_pregrasp(gx, gy, gz)) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Approaching...");
+
+    if (!move_cartesian(0.0, 0.0, -z_offset_)) {
+      return false;
+    }
+
+    if (!open_gripper()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Retreating...");
+
+    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+      return false;
+    }
+    // wait for few seconds
+
+    RCLCPP_INFO(LOGGER, "Go back Home ...");
+
+    if (!go_to_home()) {
+      return false;
+    }
+
+    RCLCPP_INFO(LOGGER, "Place Purple to Green Tray Completed");
+    return true;
   }
 
 private:
   // -------------------------------------------------------------------------
   // High-level steps. Each one returns false if planning or execution failed.
   // -------------------------------------------------------------------------
-  bool go_to_home() {
-    RCLCPP_INFO(LOGGER, "Going to Home Position...");
+
+  bool reset_joint() {
     if (!setup_joint_value_target(+0.0000, -1.5708, +1.5708, -1.5708, -1.5708,
                                   +0.0000)) {
       return false;
     }
+#if 1
+    if (!setup_joint_value_target(+0.0000, -1.5708, +1.5708, 0.0000, 0.0000,
+                                  +0.0000)) {
+      return false;
+    }
+#endif
+    plan_trajectory_kinematics();
+    return execute_trajectory_kinematics();
+  }
+
+  bool go_to_home() {
+    RCLCPP_INFO(LOGGER, "Going to Home Position...");
+#if 0
+    if (!setup_joint_value_target(+0.0000, -1.5708, +1.5708, -1.5708, -1.5708,
+                                  +0.0000)) {
+      return false;
+    }
+#endif
+
+    if (!setup_joint_value_target(+0.0000,    // [0] shoulder_pan
+                                  -1.5700,    // [1] shoulder_lift
+                                  +0.0000,    // [2] elbow
+                                  +0.0000,    // [3] wrist_2
+                                  +0.0000,    // [4] wrist_3
+                                  -1.5699)) { // [5] wrist_1
+      return false;
+    }
+
     plan_trajectory_kinematics();
     return execute_trajectory_kinematics();
   }
@@ -159,9 +291,9 @@ private:
   // Note: gz is the height of tool0 (the flange), not of the fingertips. If you
   // know the object's height, add the flange-to-fingertip distance to it.
   bool go_to_pregrasp(double gx, double gy, double gz) {
-    //gx += 1.0; 
-    // gy /= 2; 
-    //gz = 0.0;
+    // gx += 1.0;
+    //  gy /= 2;
+    // gz = 0.0;
     RCLCPP_INFO(LOGGER,
                 "Going to Pregrasp Position x=%.3f y=%.3f z=%.3f (%.3f m above "
                 "grasp point)",
@@ -398,7 +530,10 @@ private:
     auto rc = move_group_gripper_->execute(gripper_trajectory_plan_);
     if (rc != moveit::core::MoveItErrorCode::SUCCESS) {
       RCLCPP_ERROR(LOGGER, "Gripper Execution Failed (error code %d)", rc.val);
-      return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      rc = move_group_gripper_->execute(gripper_trajectory_plan_);
+      if (rc != moveit::core::MoveItErrorCode::SUCCESS)
+        return false;
     }
     RCLCPP_INFO(LOGGER, "Gripper Action Command Success !");
     return true;
@@ -417,9 +552,9 @@ private:
   const double z_offset_ = 0.100;
   // Only used if the 'open' named target does not exist for the gripper group.
   const double gripper_open_value_ = 0.0;
-  const double gripper_close_value_ = 0.80;
+  const double gripper_close_value_ = 0.40;
   // A Cartesian path is executed only if at least this fraction was planned.
-  const double min_cartesian_fraction_ = 0.95;
+  const double min_cartesian_fraction_ = 0.5;
 
   rclcpp::Node::SharedPtr base_node_;
   rclcpp::Node::SharedPtr move_group_node_;
@@ -459,10 +594,15 @@ int main(int argc, char **argv) {
   rclcpp::init(argc, argv);
 
   std::shared_ptr<rclcpp::Node> base_node =
-      std::make_shared<rclcpp::Node>("PicknPlace");
+      std::make_shared<rclcpp::Node>("swap_cubes");
 
   PickAndPlaceTrajectory PickAndPlace(base_node);
-  const bool success = PickAndPlace.execute_trajectory_plan();
+
+  bool success = PickAndPlace.execute_trajectory_plan_green_to_purple(
+      0.3301, 0.0018, 0.205);
+
+  success = PickAndPlace.execute_trajectory_plan_purple_to_green(0.3301, 0.2218,
+                                                                 0.205);
 
   rclcpp::shutdown();
 

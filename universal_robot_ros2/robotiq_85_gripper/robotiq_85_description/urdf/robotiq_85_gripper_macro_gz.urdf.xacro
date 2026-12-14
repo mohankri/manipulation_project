@@ -351,7 +351,6 @@
                 <arm>
                     <arm_name>my_gripper</arm_name>
                     <palm_link>wrist_3_link</palm_link>
-                    <!--<palm_link>robot_arm_tool0</palm_link>-->
                     <gripper_link> ${prefix}robotiq_85_left_finger_tip_link </gripper_link>
                     <gripper_link> ${prefix}robotiq_85_right_finger_tip_link </gripper_link>
                 </arm>
@@ -359,7 +358,7 @@
                 <update_rate>10</update_rate>
                 <grip_count_threshold>3</grip_count_threshold>
                 <max_grip_count>10</max_grip_count>
-                <release_tolerance>0.001</release_tolerance>
+                <release_tolerance>0.005</release_tolerance>
                 <disable_collisions_on_attach>false</disable_collisions_on_attach>
                 <contact_topic>__default_topic__</contact_topic>
             </plugin>

@@ -36,6 +36,12 @@ add_executable(swap_cubes
 target_include_directories(swap_cubes
     PUBLIC include)
 
+add_executable(swap_cubes_real
+    src/swap_cubes_real.cpp)
+
+target_include_directories(swap_cubes_real
+    PUBLIC include)
+
 target_include_directories(pick_and_place
     PUBLIC include)
 
@@ -49,6 +55,13 @@ target_include_directories(pick_and_place_perception_real
     PUBLIC include)
 
 ament_target_dependencies(swap_cubes
+    ament_cmake
+	moveit_msgs
+	moveit_core
+	moveit_ros_planning_interface
+    rclcpp)
+
+ament_target_dependencies(swap_cubes_real
     ament_cmake
 	moveit_msgs
 	moveit_core
@@ -91,6 +104,7 @@ install(TARGETS
 	pick_and_place_perception
 	pick_and_place_perception_real
 	swap_cubes
+	swap_cubes_real
     DESTINATION lib/${PROJECT_NAME}
 )
 

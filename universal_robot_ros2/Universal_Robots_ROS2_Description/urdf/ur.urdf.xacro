@@ -98,12 +98,15 @@
    <xacro:robotiq_85_gripper prefix="" parent="tool0" >
        <origin xyz="0.0 0 0.0" rpy="0 -1.57 1.57"/>
    </xacro:robotiq_85_gripper>
-   <!--<xacro:rg2_gripper prefix="rg2_gripper" parent="tool0" >
-   </xacro:rg2_gripper>-->
 
-   <xacro:sensor_r430 prefix="wrist_rgbd" parent="base_link" >
-       <origin xyz="0.35 0.45 0.1" rpy="0 ${pi/6} ${-pi/2}"/>
+   <!-- 60 cm forward, 56 cm high; 60 degrees down. -->
+   <xacro:sensor_r430 prefix="upper" parent="base_link" >
+      <origin xyz="0.60 0.0 0.56" rpy="0 1.0471 3.1415"/>
    </xacro:sensor_r430>
+
+   <!--<xacro:sensor_r430 prefix="wrist_rgbd" parent="base_link" >
+       <origin xyz="0.35 0.45 0.1" rpy="0 ${pi/6} ${-pi/2}"/>
+   </xacro:sensor_r430>-->
 
    <xacro:if value="$(arg sim_gazebo)">
     <!-- Gazebo plugins -->
