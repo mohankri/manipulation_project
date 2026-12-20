@@ -21,6 +21,15 @@ static const std::string PLANNING_GROUP_GRIPPER = "gripper";
 
 class PickAndPlaceTrajectory {
 public:
+  // Waypoint structure
+  struct Waypoint {
+    std::string name;
+    double x, y, z;        // Cartesian position
+    double qx, qy, qz, qw; // Quaternion
+    std::string type;      // "cartesian" or "joint"
+    std::vector<double> joint_angles;
+  };
+
   PickAndPlaceTrajectory(rclcpp::Node::SharedPtr base_node_)
       : base_node_(base_node_) {
     RCLCPP_INFO(LOGGER, "Constructer Called");
@@ -92,12 +101,18 @@ public:
                                                double gz = 0.180) {
 
     RCLCPP_INFO(LOGGER, "Place Green to Purple Tray");
-    reset_joint();
+    // reset_joint();
 
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+#if 0
     if (!go_to_pregrasp(gx, gy, gz)) {
       return false;
     }
+#endif
+
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     if (!open_gripper()) {
       return false;
@@ -119,23 +134,25 @@ public:
     if (!move_cartesian(0.0, 0.0, +z_offset_)) {
       return false;
     }
-
+#if 0
     if (!go_to_home()) {
       return false;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    //reset_joint();
+#endif
+    // reset_joint();
 
     RCLCPP_INFO(LOGGER, "Move to another Tray ...");
     gy = 0.275; // works
     gx = 0.275;
-    //  gy = 0.276;
-
+    //  gy = 0.27
     // gz = 0.055 + 0.150;
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+#if 0
     if (!go_to_pregrasp(gx, gy, gz)) {
       return false;
     }
+#endif
+    go_to_pregrasp_waypoint(gx, gy, 0.25);
 
     RCLCPP_INFO(LOGGER, "Approaching...");
 
@@ -173,7 +190,7 @@ public:
                                                double gz = 0.180) {
 
     RCLCPP_INFO(LOGGER, "Place Purple to Green Tray");
-#if 1
+#if 0
     // start / home configuration
     if (!go_to_home()) {
       return false;
@@ -182,16 +199,21 @@ public:
 
     // reset_joint();
     RCLCPP_INFO(LOGGER, "Reset Joint for Purple **** ");
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+#if 0
     if (!go_to_pregrasp(gx, gy, gz)) {
       return false;
     }
+#endif
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
 
     if (!open_gripper()) {
       return false;
     }
+    move_group_robot_->setMaxVelocityScalingFactor(0.15); // 15%
+    move_group_robot_->setMaxAccelerationScalingFactor(0.15);
 
     // descend 7.5 cm straight down (tool0 lands at z = 0.207 m -> fingertips at
     // z = 0.055 m)
@@ -212,11 +234,16 @@ public:
 
     RCLCPP_INFO(LOGGER, "Move to another Tray ...");
     gy = 0.0018;
+
+#if 0
     // gz = 0.055 + 0.150;
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
     if (!go_to_pregrasp(gx, gy, gz)) {
       return false;
     }
+#endif
+
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
 
     RCLCPP_INFO(LOGGER, "Approaching...");
 
@@ -230,7 +257,7 @@ public:
 
     RCLCPP_INFO(LOGGER, "Retreating...");
 
-    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.08)) {
       return false;
     }
     // wait for few seconds
@@ -287,6 +314,45 @@ private:
     return execute_trajectory_kinematics();
   }
 
+  bool go_to_pregrasp_waypoint(double gx, double gy, double gz) {
+    // Create waypoint on-the-fly
+    Waypoint hover_wp = {"pregrasp_hover",
+                         gx,
+                         gy,
+                         gz + z_offset_, // Position: z_offset_ above grasp
+                         -1.0,
+                         0.0,
+                         0.0,
+                         0.0, // Orientation: pointing down
+                         "cartesian",
+                         {}};
+
+    return execute_waypoint(hover_wp);
+  }
+
+  // Execute a single waypoint
+  bool execute_waypoint(const Waypoint &wp) {
+    RCLCPP_INFO(LOGGER, "Executing waypoint: %s (%.3f, %.3f, %.3f)",
+                wp.name.c_str(), wp.x, wp.y, wp.z);
+
+    if (wp.type == "cartesian") {
+      if (!setup_goal_pose_target(wp.x, wp.y, wp.z, wp.qx, wp.qy, wp.qz,
+                                  wp.qw)) {
+        return false;
+      }
+      plan_trajectory_kinematics();
+      return execute_trajectory_kinematics();
+    } else if (wp.type == "joint") {
+      /* if (!setup_joint_value_target(wp.joint_angles[0], wp.joint_angles[1],
+                                     wp.joint_angles[2], wp.joint_angles[3],
+                                     wp.joint_angles[4], wp.joint_angles[5])) {
+         return false;
+       } */
+      // plan_trajectory_kinematics();
+      // return execute_trajectory_kinematics();
+    }
+    return false;
+  }
   // Hover z_offset_ above the grasp point with the tool pointing down.
   // Note: gz is the height of tool0 (the flange), not of the fingertips. If you
   // know the object's height, add the flange-to-fingertip distance to it.
@@ -549,7 +615,7 @@ private:
   // ---- tunables -----------------------------------------------------------
   // Hover height above the grasp point, also the length of the approach and
   // retreat moves (5-10 cm).
-  const double z_offset_ = 0.100;
+  const double z_offset_ = 0.05;
   // Only used if the 'open' named target does not exist for the gripper group.
   const double gripper_open_value_ = 0.0;
   const double gripper_close_value_ = 0.40;
@@ -588,6 +654,9 @@ private:
   const double jump_threshold_ = 0.0;
   const double end_effector_step_ = 0.005;
   double plan_fraction_robot_ = 0.0;
+
+  // Store waypoints
+  std::map<std::string, Waypoint> waypoints_;
 };
 
 int main(int argc, char **argv) {
@@ -599,10 +668,10 @@ int main(int argc, char **argv) {
   PickAndPlaceTrajectory PickAndPlace(base_node);
 
   bool success = PickAndPlace.execute_trajectory_plan_green_to_purple(
-      0.3301, 0.0018, 0.205);
+      0.3301, 0.0018, 0.0550);
 
   success = PickAndPlace.execute_trajectory_plan_purple_to_green(0.3301, 0.2218,
-                                                                 0.205);
+                                                                 0.0550);
 
   rclcpp::shutdown();
 
