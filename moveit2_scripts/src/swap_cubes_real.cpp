@@ -6,6 +6,8 @@
 #include <moveit_msgs/msg/display_robot_state.hpp>
 #include <moveit_msgs/msg/display_trajectory.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <tf2/LinearMath/Quaternion.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -92,23 +94,61 @@ public:
     RCLCPP_INFO(LOGGER, "Class Initialized: Pick And Place Trajectory");
   }
 
+  bool rotate_gripper_z(double angle_rad) {
+    RCLCPP_INFO(LOGGER, "Rotating gripper by %.2f radians (%.1f degrees)",
+                angle_rad, angle_rad * 180.0 / M_PI);
+
+    // Get current pose
+    auto current_pose = move_group_robot_->getCurrentPose().pose;
+
+    // Apply rotation around Z-axis (yaw)
+    // Quaternion rotation formula: rotate current quat by angle around Z
+    tf2::Quaternion quat_current;
+    tf2::fromMsg(current_pose.orientation, quat_current);
+
+    tf2::Quaternion quat_rotation;
+    quat_rotation.setRPY(0, 0, angle_rad); // Rotation around Z
+
+    tf2::Quaternion quat_result = quat_rotation * quat_current;
+
+    // Set target with rotated orientation
+    target_pose_robot_ = current_pose;
+    target_pose_robot_.orientation = tf2::toMsg(quat_result);
+
+    if (!move_group_robot_->setPoseTarget(target_pose_robot_)) {
+      RCLCPP_ERROR(LOGGER, "Failed to set rotated pose target");
+      return false;
+    }
+
+    plan_trajectory_kinematics();
+    return execute_trajectory_kinematics();
+  }
+
   // Full pick-and-place sequence.
   //   (gx, gy, gz) = grasp point of the end-effector link (tool0) in the
   //   planning frame. The arm first hovers z_offset_ above it, then descends
   //   straight down. Returns false as soon as any step fails.
   bool execute_trajectory_plan_green_to_purple(double gx = 0.3301,
                                                double gy = 0.0018,
-                                               double gz = 0.180) {
+                                               double gz = 0.180,
+                                               double yaw = 0) {
 
     RCLCPP_INFO(LOGGER, "Place Green to Purple Tray");
     // reset_joint();
 
+    move_group_robot_->setMaxVelocityScalingFactor(0.5);
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
-    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.18);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    return true;
+    // 3️⃣ ORIENT GRIPPER (align with object yaw)
+    RCLCPP_INFO(LOGGER, "→ Rotating gripper to yaw=%.2f rad", yaw);
+    if (!rotate_gripper_z(yaw)) {
+      RCLCPP_WARN(LOGGER, "⚠️ Rotation failed, continuing");
+    }
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     if (!open_gripper()) {
       return false;
@@ -130,6 +170,8 @@ public:
     if (!move_cartesian(0.0, 0.0, +z_offset_)) {
       return false;
     }
+
+    return true;
 
     RCLCPP_INFO(LOGGER, "Move to another Tray ...");
 
@@ -653,18 +695,26 @@ int main(int argc, char **argv) {
 
   PickAndPlaceTrajectory PickAndPlace(base_node);
 
-  double green_x = 0.303;
-  double green_y = 0.044;
-  double green_z = 0.075;
+  double green_x = 0.3558;
+  double green_y = 0.0079;
+  double green_z = 0.0758;
+  double green_yaw = 0.181;
 
-  bool success = PickAndPlace.execute_trajectory_plan_green_to_purple(
-      green_x, green_y, green_z);
-
-#if 0
   double purple_x = 0.317;
   double purple_y = 0.205;
   double purple_z = 0.084;
+  double purple_yaw = 0.000;
 
+  double empty_slot_x = 0.00;
+  double empty_slot_y = 0.00;
+  double empty_slot_z = 0.00;
+  double empty_slot_yaw = 0.00;
+
+  bool success = PickAndPlace.execute_trajectory_plan_green_to_purple(
+      green_x, green_y, green_z, green_yaw);
+
+#if 0
+  
   success = PickAndPlace.execute_trajectory_plan_purple_to_green(
       purple_x, purple_y, purple_z);
 #endif
