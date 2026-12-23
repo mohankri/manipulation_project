@@ -128,17 +128,16 @@ public:
   //   (gx, gy, gz) = grasp point of the end-effector link (tool0) in the
   //   planning frame. The arm first hovers z_offset_ above it, then descends
   //   straight down. Returns false as soon as any step fails.
-  bool execute_trajectory_plan_green_to_purple(double gx = 0.3301,
-                                               double gy = 0.0018,
-                                               double gz = 0.180,
-                                               double yaw = 0) {
+  bool execute_trajectory_plan_green_to_purple(
+      double gx = 0.3301, double gy = 0.0018, double gz = 0.180, double yaw = 0,
+      double empty_x = 0, double empty_y = 0, double empty_z = 0,
+      double empty_yaw = 0) {
 
     RCLCPP_INFO(LOGGER, "Place Green to Purple Tray");
-    // reset_joint();
 
     move_group_robot_->setMaxVelocityScalingFactor(0.5);
     // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
-    go_to_pregrasp_waypoint(gx, gy, gz + 0.18);
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.20);
 
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
@@ -167,20 +166,22 @@ public:
 
     // retreat 7.5 cm straight up (tool0 returns to z = 0.282 m)
     RCLCPP_INFO(LOGGER, "Retreating...");
-    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.40)) {
       return false;
     }
 
-    return true;
-
     RCLCPP_INFO(LOGGER, "Move to another Tray ...");
 
-    gx = 0.275;
-    //  gy = 0.27
-    // gz = 0.055 + 0.150;
-    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
+    // gx = 0.275;
+    //   gy = 0.27
+    //  gz = 0.055 + 0.150;
+    //  hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
 
-    go_to_pregrasp_waypoint(gx, gy, gz);
+    go_to_pregrasp_waypoint(empty_x, empty_y, empty_z + 0.20);
+
+    if (!rotate_gripper_z(empty_yaw)) {
+      RCLCPP_WARN(LOGGER, "⚠️ Rotation failed, continuing");
+    }
 
     RCLCPP_INFO(LOGGER, "Approaching...");
 
@@ -195,7 +196,7 @@ public:
     RCLCPP_INFO(LOGGER, "Retreating...");
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.40)) {
       return false;
     }
     // wait for few seconds
@@ -213,33 +214,28 @@ public:
     return true;
   }
 
-  bool execute_trajectory_plan_purple_to_green(double gx = 0.3301,
-                                               double gy = 0.0018,
-                                               double gz = 0.180) {
+  bool execute_trajectory_plan_purple_to_green(
+      double gx = 0.3301, double gy = 0.0018, double gz = 0.180, double yaw = 0,
+      double dest_x = 0, double dest_y = 0, double dest_z = 0,
+      double dest_yaw = 0) {
 
     RCLCPP_INFO(LOGGER, "Place Purple to Green Tray");
-#if 0
-    // start / home configuration
-    if (!go_to_home()) {
-      return false;
-    }
-#endif
 
     // reset_joint();
     RCLCPP_INFO(LOGGER, "Reset Joint for Purple **** ");
-    // std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
-#if 0
-    if (!go_to_pregrasp(gx, gy, gz)) {
-      return false;
+    go_to_pregrasp_waypoint(gx, gy, gz + 0.20);
+
+    // 3️⃣ ORIENT GRIPPER (align with object yaw)
+    RCLCPP_INFO(LOGGER, "→ Rotating gripper to yaw=%.2f rad", yaw);
+    if (!rotate_gripper_z(yaw)) {
+      RCLCPP_WARN(LOGGER, "⚠️ Rotation failed, continuing");
     }
-#endif
-    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
 
     if (!open_gripper()) {
       return false;
     }
+
     move_group_robot_->setMaxVelocityScalingFactor(0.15); // 15%
     move_group_robot_->setMaxAccelerationScalingFactor(0.15);
 
@@ -256,22 +252,19 @@ public:
 
     // retreat 7.5 cm straight up (tool0 returns to z = 0.282 m)
     RCLCPP_INFO(LOGGER, "Retreating...");
-    if (!move_cartesian(0.0, 0.0, +z_offset_)) {
+    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.40)) {
       return false;
     }
 
     RCLCPP_INFO(LOGGER, "Move to another Tray ...");
-    gy = 0.0018;
 
-#if 0
-    // gz = 0.055 + 0.150;
-    // hover 7.5 cm above grasp point (tool0 at z = 0.282 m)
-    if (!go_to_pregrasp(gx, gy, gz)) {
-      return false;
+    go_to_pregrasp_waypoint(dest_x, dest_y, dest_z + 0.20);
+
+    // 3️⃣ ORIENT GRIPPER (align with object yaw)
+    RCLCPP_INFO(LOGGER, "→ Rotating gripper to yaw=%.2f rad", yaw);
+    if (!rotate_gripper_z(dest_yaw)) {
+      RCLCPP_WARN(LOGGER, "⚠️ Rotation failed, continuing");
     }
-#endif
-
-    go_to_pregrasp_waypoint(gx, gy, gz + 0.15);
 
     RCLCPP_INFO(LOGGER, "Approaching...");
 
@@ -285,7 +278,7 @@ public:
 
     RCLCPP_INFO(LOGGER, "Retreating...");
 
-    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.08)) {
+    if (!move_cartesian(0.0, 0.0, +z_offset_ + 0.40)) {
       return false;
     }
     // wait for few seconds
@@ -695,28 +688,41 @@ int main(int argc, char **argv) {
 
   PickAndPlaceTrajectory PickAndPlace(base_node);
 
-  double green_x = 0.3558;
-  double green_y = 0.0079;
-  double green_z = 0.0758;
-  double green_yaw = 0.181;
+  /*
+    Ask AI
 
-  double purple_x = 0.317;
-  double purple_y = 0.205;
+    Give me cube_locations with orientatio for green cube, purple cube and empty
+    place safe near purple cube that is safe to place green cube. Factor in
+    gripper open and close in determine the safe place.
+
+    Populate the value below accordingly
+  */
+
+  /* Gree Cube Location as reported by AI Agent*/
+  double green_x = 0.4155;
+  double green_y = -0.0602;
+  double green_z = 0.0745;
+  double green_yaw = 0.107;
+
+  /* Purple Cube Location as reported by AI Agent */
+  double purple_x = 0.321;
+  double purple_y = 0.200;
   double purple_z = 0.084;
-  double purple_yaw = 0.000;
+  double purple_yaw = 0.145;
 
-  double empty_slot_x = 0.00;
-  double empty_slot_y = 0.00;
-  double empty_slot_z = 0.00;
-  double empty_slot_yaw = 0.00;
+  /* Empty Slot Location Near Purple Cube as provided by AI Agent */
+  double empty_slot_x = 0.320;
+  double empty_slot_y = 0.185;
+  double empty_slot_z = 0.0387;
+  double empty_slot_yaw = 0.0;
 
   bool success = PickAndPlace.execute_trajectory_plan_green_to_purple(
-      green_x, green_y, green_z, green_yaw);
-
-#if 0
-  
+      green_x, green_y, green_z, green_yaw, empty_slot_x, empty_slot_y,
+      empty_slot_z, empty_slot_yaw);
+#if 1
   success = PickAndPlace.execute_trajectory_plan_purple_to_green(
-      purple_x, purple_y, purple_z);
+      purple_x, purple_y, purple_z, purple_yaw, green_x, green_y, green_z,
+      green_yaw);
 #endif
   rclcpp::shutdown();
 
